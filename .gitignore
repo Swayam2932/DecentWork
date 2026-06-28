@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Python
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+
+# Build outputs
+.next/
+out/
+build/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Prisma
+packages/db/prisma/migrations/
+
+# ML Models (cached locally, not in repo)
+ml-service/fine_tuned/*/
+!ml-service/fine_tuned/.gitkeep
+
+# HuggingFace cache
+.cache/
+
+# Logs and local uploads
+*.log
+logs/
+uploads/
+
+# Testing
+coverage/
+.pytest_cache/
+
+# Docker
+pgdata/
+
+# Solana
+contracts/target/
+
+# Misc
+*.tsbuildinfo

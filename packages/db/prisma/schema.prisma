@@ -1,0 +1,167 @@
+// packages/db/prisma/schema.prisma
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [vector]
+}
+
+// ─── Enums ────────────────────────────────────────────────────────
+
+enum TaskStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  DISPUTED
+  CANCELLED
+}
+
+enum TaskType {
+  IMAGE_LABEL
+  THUMBNAIL_VOTE
+  TEXT_CLASSIFY
+  SURVEY
+  CUSTOM
+}
+
+enum DisputeStatus {
+  OPEN
+  AI_RESOLVED
+  MANUAL_RESOLVED
+  CLOSED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+// ─── Models ───────────────────────────────────────────────────────
+
+model User {
+  id             Int            @id @default(autoincrement())
+  address        String         @unique
+  username       String?        @unique
+  locked_amount  Decimal        @default(0)
+  pending_amount Decimal        @default(0)
+  total_spent    Decimal        @default(0)
+  tasks          Task[]
+  notifications  Notification[]
+  created_at     DateTime       @default(now())
+}
+
+model Worker {
+  id               Int            @id @default(autoincrement())
+  address          String         @unique
+  username         String?        @unique
+  skills           String[]
+  skill_embedding  Unsupported("vector(1024)")?
+  pending_amount   Decimal        @default(0)
+  total_earned     Decimal        @default(0)
+  reputation_score Int            @default(100)
+  submissions      Submission[]
+  payouts          WorkerPayout[]
+  created_at       DateTime       @default(now())
+}
+
+model Task {
+  id                  Int        @id @default(autoincrement())
+  title               String
+  description         String?
+  type                TaskType   @default(THUMBNAIL_VOTE)
+  status              TaskStatus @default(PENDING)
+  user_id             Int
+  user                User       @relation(fields: [user_id], references: [id])
+  options             Option[]
+  submissions         Submission[]
+  disputes            Dispute[]
+  signature           String     @unique
+  escrow_pda          String?
+  amount              Decimal
+  per_submission      Decimal
+  max_submissions     Int        @default(100)
+  current_submissions Int        @default(0)
+  ai_tags             String[]
+  tag_embedding       Unsupported("vector(1024)")?
+  ai_quality_score    Float?
+  deadline            DateTime?
+  created_at          DateTime   @default(now())
+  updated_at          DateTime   @updatedAt
+}
+
+model Option {
+  id          Int          @id @default(autoincrement())
+  task_id     Int
+  task        Task         @relation(fields: [task_id], references: [id])
+  image_url   String
+  s3_key      String
+  label       String?
+  vote_count  Int          @default(0)
+  submissions Submission[]
+}
+
+model Submission {
+  id            Int      @id @default(autoincrement())
+  worker_id     Int
+  worker        Worker   @relation(fields: [worker_id], references: [id])
+  task_id       Int
+  task          Task     @relation(fields: [task_id], references: [id])
+  option_id     Int
+  option        Option   @relation(fields: [option_id], references: [id])
+  amount        Decimal
+  is_toxic_flag Boolean  @default(false)
+  created_at    DateTime @default(now())
+
+  @@unique([worker_id, task_id])
+}
+
+model Dispute {
+  id            Int           @id @default(autoincrement())
+  task_id       Int
+  task          Task          @relation(fields: [task_id], references: [id])
+  worker_id     Int
+  reason        String
+  ai_verdict    String?
+  ai_confidence Float?
+  status        DisputeStatus @default(OPEN)
+  created_at    DateTime      @default(now())
+}
+
+model WorkerPayout {
+  id         Int          @id @default(autoincrement())
+  worker_id  Int
+  worker     Worker       @relation(fields: [worker_id], references: [id])
+  amount     Decimal
+  signature  String?      @unique
+  status     PayoutStatus @default(PENDING)
+  created_at DateTime     @default(now())
+}
+
+model Notification {
+  id         Int      @id @default(autoincrement())
+  user_id    Int?
+  user       User?    @relation(fields: [user_id], references: [id])
+  type       String
+  message    String
+  read       Boolean  @default(false)
+  created_at DateTime @default(now())
+}
+
+/// Every ML call is logged here for future fine-tuning
+model MLInferenceLog {
+  id            Int      @id @default(autoincrement())
+  model_name    String
+  input_hash    String   @unique
+  input_text    String
+  output_json   String
+  user_feedback String?  // "helpful" | "not_helpful" | "correct" | "incorrect"
+  created_at    DateTime @default(now())
+}

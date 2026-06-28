@@ -1,0 +1,24 @@
+{
+  "name": "decentwork",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-Powered Decentralised Freelance Marketplace — HuggingFace + Solana",
+  "scripts": {
+    "dev:backend": "pnpm --filter decentwork-backend dev",
+    "dev:ml": "cd ml-service && source ../venv/bin/activate && uvicorn main:app --host 0.0.0.0 --port 8001 --reload",
+    "dev:user": "pnpm --filter user-frontend dev",
+    "dev:worker": "pnpm --filter worker-frontend dev",
+    "db:generate": "pnpm --filter @decentwork/db generate",
+    "db:migrate": "pnpm --filter @decentwork/db migrate",
+    "db:studio": "pnpm --filter @decentwork/db studio",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "clean": "rm -rf node_modules **/node_modules **/.next **/dist"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
