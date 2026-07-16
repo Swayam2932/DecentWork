@@ -17,25 +17,7 @@ export default function Payouts() {
   const [success, setSuccess] = useState('');
   const [txSignature, setTxSignature] = useState('');
 
-  const fetchBalance = useCallback(async () => {
-    try {
-      const res = await api.get('/worker/balance');
-      setBalance({
-        pending: Number(res.data.pending_amount),
-        total_earned: Number(res.data.total_earned)
-      });
-    } catch (err: any) {
-      if (err.response?.status === 401) {
-        login();
-      } else {
-        setError('Failed to fetch balance');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const login = async () => {
+  const login = useCallback(async () => {
     if (!publicKey || !signMessage) return;
     try {
       const message = new TextEncoder().encode("Sign into DecentWork to solve tasks.");
@@ -46,12 +28,39 @@ export default function Payouts() {
         skills: ["data-labeling", "voting"]
       });
       localStorage.setItem('worker_token', res.data.token);
-      fetchBalance();
     } catch (err) {
       setError('Authentication failed');
       setLoading(false);
     }
-  };
+  }, [publicKey, signMessage]);
+
+  const fetchBalance = useCallback(async () => {
+    try {
+      const res = await api.get('/worker/balance');
+      setBalance({
+        pending: Number(res.data.pending_amount),
+        total_earned: Number(res.data.total_earned)
+      });
+    } catch (err: any) {
+      if (err.response?.status === 401) {
+        await login();
+        // Retry fetch after login
+        try {
+          const res = await api.get('/worker/balance');
+          setBalance({
+            pending: Number(res.data.pending_amount),
+            total_earned: Number(res.data.total_earned)
+          });
+        } catch {
+          setError('Failed to fetch balance');
+        }
+      } else {
+        setError('Failed to fetch balance');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [login]);
 
   useEffect(() => {
     if (publicKey) {

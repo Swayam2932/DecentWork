@@ -39,7 +39,7 @@ export default function NextTask() {
           skills: ["data-labeling", "voting"] // can be dynamic
         });
         token = res.data.token;
-        localStorage.setItem('worker_token', token);
+        localStorage.setItem('worker_token', token!);
       }
       
       const res = await api.get('/worker/nextTask');
@@ -133,7 +133,7 @@ export default function NextTask() {
               
               <div className="flex-shrink-0 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 rounded-2xl p-6 backdrop-blur-md text-center">
                 <p className="text-sm font-medium text-emerald-400 mb-1">Reward</p>
-                <p className="text-3xl font-black text-white">{task.per_submission.toFixed(4)} <span className="text-lg text-emerald-500">SOL</span></p>
+                <p className="text-3xl font-black text-white">{Number(task.per_submission).toFixed(4)} <span className="text-lg text-emerald-500">SOL</span></p>
               </div>
             </div>
 

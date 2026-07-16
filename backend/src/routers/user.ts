@@ -6,6 +6,8 @@ import { mlService } from '../services/ml.service.js';
 import { generatePresignedPost } from '../services/s3.service.js';
 import { solanaService } from '../services/solana.service.js';
 
+const VALID_TASK_TYPES = ['IMAGE_LABEL', 'THUMBNAIL_VOTE', 'TEXT_CLASSIFY', 'SURVEY', 'CUSTOM'];
+
 const router = Router();
 
 // POST /v1/user/signin — Wallet signature → JWT
@@ -43,10 +45,17 @@ router.post('/task', authMiddleware, async (req: AuthRequest, res: Response) => 
       return;
     }
 
+    // Validate task type against enum
+    const taskType = type || 'THUMBNAIL_VOTE';
+    if (!VALID_TASK_TYPES.includes(taskType)) {
+      res.status(400).json({ error: `Invalid task type. Must be one of: ${VALID_TASK_TYPES.join(', ')}` });
+      return;
+    }
+
     // Verify Solana escrow transaction
     await solanaService.verifyTransaction(signature);
 
-    // Extract AI tags
+    // Extract AI tags (non-blocking)
     let aiTags: string[] = [];
     try {
       const tagResult = await mlService.extractTags(title + ' ' + (description || ''));
@@ -57,7 +66,7 @@ router.post('/task', authMiddleware, async (req: AuthRequest, res: Response) => 
       data: {
         title,
         description: description || null,
-        type: type || 'THUMBNAIL_VOTE',
+        type: taskType,
         user_id: req.userId!,
         signature,
         escrow_pda: escrow_pda || null,
@@ -70,7 +79,7 @@ router.post('/task', authMiddleware, async (req: AuthRequest, res: Response) => 
         options: {
           create: (options || []).map((opt: any) => ({
             image_url: opt.image_url,
-            s3_key: opt.s3_key,
+            s3_key: opt.s3_key || 'no-key',
             label: opt.label || null,
           })),
         },
@@ -110,18 +119,79 @@ router.get('/task', authMiddleware, async (req: AuthRequest, res: Response) => {
   }
 });
 
+// GET /v1/user/task/:taskId — Get single task by ID
+router.get('/task/:taskId', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const taskId = parseInt(req.params.taskId as string);
+    if (isNaN(taskId)) {
+      res.status(400).json({ error: 'Invalid task ID' });
+      return;
+    }
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, user_id: req.userId! },
+      include: {
+        options: true,
+        _count: { select: { submissions: true } },
+      },
+    });
+
+    if (!task) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+
+    res.json({ task });
+  } catch (err) {
+    console.error('Get task error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /v1/user/task/:taskId/cancel — Cancel a task
+router.post('/task/:taskId/cancel', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const taskId = parseInt(req.params.taskId as string);
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, user_id: req.userId! },
+    });
+
+    if (!task) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+
+    if (task.status !== 'ACTIVE' && task.status !== 'PENDING') {
+      res.status(400).json({ error: 'Only active or pending tasks can be cancelled' });
+      return;
+    }
+
+    const updatedTask = await prisma.task.update({
+      where: { id: taskId },
+      data: { status: 'CANCELLED' },
+    });
+
+    res.json({ task: updatedTask });
+  } catch (err) {
+    console.error('Cancel task error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // GET /v1/user/presignedUrl — Generate S3 presigned upload URL
 router.get('/presignedUrl', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
-    const taskId = parseInt(req.query.taskId as string);
+    const taskIdStr = req.query.taskId as string;
     const fileName = req.query.fileName as string;
 
-    if (!taskId || !fileName) {
+    // Accept taskId=0 as a valid "pre-task" upload identifier
+    const taskId = parseInt(taskIdStr);
+    if (isNaN(taskId) || !fileName) {
       res.status(400).json({ error: 'taskId and fileName are required' });
       return;
     }
 
-    const result = await generatePresignedPost(taskId, fileName);
+    const result = await generatePresignedPost(taskId, decodeURIComponent(fileName));
     res.json(result);
   } catch (err) {
     console.error('Presigned URL error:', err);

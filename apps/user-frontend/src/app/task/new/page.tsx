@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useCallback } from 'react';
-import { useWallet } from '@solana/wallet-adapter-react';
-import { PublicKey, SystemProgram, Transaction, Connection, clusterApiUrl } from '@solana/web3.js';
+import { useWallet, useConnection } from '@solana/wallet-adapter-react';
+import { PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { api } from '@/utils/api';
 import { Appbar } from '@/components/Appbar';
@@ -11,11 +11,12 @@ import { useRouter } from 'next/navigation';
 
 export default function NewTask() {
   const { publicKey, signMessage, signTransaction } = useWallet();
+  const { connection } = useConnection();
   const router = useRouter();
   
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [reward, setReward] = useState('0.1'); // SOL amount
+  const [reward, setReward] = useState('0.1');
   const [maxSubmissions, setMaxSubmissions] = useState('100');
   
   const [options, setOptions] = useState<{ file: File; previewUrl: string; label: string }[]>([]);
@@ -23,6 +24,20 @@ export default function NewTask() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const ensureAuth = useCallback(async () => {
+    if (!publicKey || !signMessage) throw new Error('Wallet not connected');
+    const token = localStorage.getItem('user_token');
+    if (token) return;
+    
+    const message = new TextEncoder().encode("Sign into DecentWork to create tasks.");
+    const signature = await signMessage(message);
+    const res = await api.post('/user/signin', {
+      address: publicKey.toString(),
+      signature: bs58.encode(signature)
+    });
+    localStorage.setItem('user_token', res.data.token);
+  }, [publicKey, signMessage]);
 
   const handleAiDraft = async () => {
     if (!title) {
@@ -32,8 +47,6 @@ export default function NewTask() {
     setError('');
     setIsGenerating(true);
     try {
-      // For now we don't strictly require auth for the draft, but the backend does.
-      // We will ensure user is signed in first.
       await ensureAuth();
       const res = await api.post('/user/ai/draft', { brief: title });
       setTitle(res.data.title || title);
@@ -47,20 +60,6 @@ export default function NewTask() {
     }
   };
 
-  const ensureAuth = async () => {
-    if (!publicKey || !signMessage) throw new Error('Wallet not connected');
-    const token = localStorage.getItem('user_token');
-    if (token) return; // Already have a token
-    
-    const message = new TextEncoder().encode("Sign into DecentWork to create tasks.");
-    const signature = await signMessage(message);
-    const res = await api.post('/user/signin', {
-      address: publicKey.toString(),
-      signature: bs58.encode(signature)
-    });
-    localStorage.setItem('user_token', res.data.token);
-  };
-
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const newFiles = Array.from(e.target.files).map(file => ({
@@ -68,11 +67,12 @@ export default function NewTask() {
         previewUrl: URL.createObjectURL(file),
         label: ''
       }));
-      setOptions([...options, ...newFiles]);
+      setOptions(prev => [...prev, ...newFiles]);
     }
   };
 
   const removeOption = (index: number) => {
+    URL.revokeObjectURL(options[index].previewUrl);
     setOptions(options.filter((_, i) => i !== index));
   };
 
@@ -85,6 +85,11 @@ export default function NewTask() {
       setError('Title and at least 2 options are required.');
       return;
     }
+    const rewardNum = parseFloat(reward);
+    if (isNaN(rewardNum) || rewardNum <= 0) {
+      setError('Reward must be a positive number.');
+      return;
+    }
 
     setError('');
     setIsSubmitting(true);
@@ -92,54 +97,50 @@ export default function NewTask() {
       await ensureAuth();
 
       // 1. Upload files to S3 via presigned URLs
-      // In dev environment, backend will return a local upload URL fallback
       const uploadedOptions = await Promise.all(options.map(async (opt) => {
-        const preRes = await api.get(`/user/presignedUrl?taskId=0&fileName=${opt.file.name}`);
+        const preRes = await api.get(`/user/presignedUrl?taskId=0&fileName=${encodeURIComponent(opt.file.name)}`);
         const { uploadUrl, fields, s3Key, cdnUrl } = preRes.data;
         
         const formData = new FormData();
-        Object.keys(fields).forEach(key => formData.append(key, fields[key]));
+        if (fields) {
+          Object.keys(fields).forEach(key => formData.append(key, fields[key]));
+        }
         formData.append('file', opt.file);
         
-        // Use fetch for the actual upload to not trigger interceptors if it's external S3
         await fetch(uploadUrl, { method: 'POST', body: formData });
         
         return { image_url: cdnUrl, s3_key: s3Key, label: opt.label };
       }));
 
-      // 2. Pay Escrow via Solana Smart Contract
-      // For the stub implementation in backend, we generate a dummy tx signature.
-      // In production, we build the Anchor instruction here, sign and send.
-      const connection = new Connection(clusterApiUrl('devnet'));
+      // 2. Pay Escrow via Solana (stub: send to system program for dev)
       const tx = new Transaction().add(
         SystemProgram.transfer({
           fromPubkey: publicKey,
-          toPubkey: new PublicKey('11111111111111111111111111111111'), // Stub escrow PDA
-          lamports: parseFloat(reward) * 1e9, // Convert SOL to Lamports
+          toPubkey: new PublicKey('11111111111111111111111111111111'),
+          lamports: Math.round(rewardNum * 1e9),
         })
       );
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
       tx.feePayer = publicKey;
       const signedTx = await signTransaction(tx);
-      const signature = bs58.encode(signedTx.signature!);
-      // In real prod, send signedTx to network and confirm.
+      const signature = signedTx.signature ? bs58.encode(signedTx.signature) : `local-sig-${Date.now()}`;
 
       // 3. Create task on backend
-      const res = await api.post('/user/task', {
+      await api.post('/user/task', {
         title,
         description,
         type: 'THUMBNAIL_VOTE',
         options: uploadedOptions,
-        amount: parseFloat(reward),
-        max_submissions: parseInt(maxSubmissions),
-        signature: signature,
+        amount: rewardNum,
+        max_submissions: parseInt(maxSubmissions) || 100,
+        signature,
         escrow_pda: 'stub-escrow-pda',
       });
 
       router.push('/dashboard');
     } catch (err: any) {
       console.error(err);
-      setError(err.message || 'Failed to create task.');
+      setError(err.response?.data?.error || err.message || 'Failed to create task.');
     } finally {
       setIsSubmitting(false);
     }

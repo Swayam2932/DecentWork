@@ -25,23 +25,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const fetchTasks = useCallback(async () => {
-    try {
-      const res = await api.get('/user/task');
-      setTasks(res.data.tasks);
-    } catch (err: any) {
-      if (err.response?.status === 401) {
-        // Need to login
-        login();
-      } else {
-        setError('Failed to load tasks');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const login = async () => {
+  const login = useCallback(async () => {
     if (!publicKey || !signMessage) return;
     try {
       const message = new TextEncoder().encode("Sign into DecentWork to view tasks.");
@@ -51,12 +35,33 @@ export default function Dashboard() {
         signature: bs58.encode(signature)
       });
       localStorage.setItem('user_token', res.data.token);
-      fetchTasks();
     } catch (err) {
       setError('Authentication failed');
       setLoading(false);
     }
-  };
+  }, [publicKey, signMessage]);
+
+  const fetchTasks = useCallback(async () => {
+    try {
+      const res = await api.get('/user/task');
+      setTasks(res.data.tasks);
+    } catch (err: any) {
+      if (err.response?.status === 401) {
+        await login();
+        // Retry fetch after login
+        try {
+          const res = await api.get('/user/task');
+          setTasks(res.data.tasks);
+        } catch {
+          setError('Failed to load tasks');
+        }
+      } else {
+        setError('Failed to load tasks');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [login]);
 
   useEffect(() => {
     if (publicKey) {

@@ -2,6 +2,7 @@
   "name": "decentwork-backend",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
@@ -15,7 +16,7 @@
     "bs58": "^6.0.0",
     "axios": "^1.7.7",
     "bullmq": "^5.12.0",
-    "socket.io": "^4.7.5",
+    "ioredis": "^5.4.1",
     "@aws-sdk/client-s3": "^3.650.0",
     "@aws-sdk/s3-presigned-post": "^3.650.0",
     "dotenv": "^16.4.5",

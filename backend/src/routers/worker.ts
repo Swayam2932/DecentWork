@@ -18,7 +18,7 @@ router.post('/signin', async (req: AuthRequest, res: Response) => {
 
     const worker = await prisma.worker.upsert({
       where: { address },
-      update: {},
+      update: { skills: skills && skills.length > 0 ? skills : undefined },
       create: { address, skills: skills || [] },
     });
 
@@ -38,7 +38,7 @@ router.post('/signin', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// GET /v1/worker/nextTask — AI-matched next task for worker
+// GET /v1/worker/nextTask — Get next available task for worker
 router.get('/nextTask', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     const worker = await prisma.worker.findUnique({ where: { id: req.workerId! } });
@@ -47,16 +47,7 @@ router.get('/nextTask', authMiddleware, async (req: AuthRequest, res: Response) 
       return;
     }
 
-    // Try AI matching first, fall back to latest active tasks
-    let tasks;
-    try {
-      if (worker.skills.length > 0) {
-        const matched = await mlService.matchWorkers(worker.skills.join(' '));
-        // For now, return active tasks (AI matching returns workers, not tasks)
-      }
-    } catch { /* ML service may not be running */ }
-
-    // Fallback: return active tasks not yet submitted by this worker
+    // Return active tasks not yet submitted by this worker and not full
     const rawTasks = await prisma.task.findMany({
       where: {
         status: 'ACTIVE',
@@ -67,8 +58,8 @@ router.get('/nextTask', authMiddleware, async (req: AuthRequest, res: Response) 
       take: 50,
     });
 
-    // Filter tasks that are not yet full
-    tasks = rawTasks.filter(t => t.current_submissions < t.max_submissions).slice(0, 20);
+    // Filter tasks that are not yet full (application-level since Prisma can't compare columns)
+    const tasks = rawTasks.filter(t => t.current_submissions < t.max_submissions).slice(0, 20);
 
     res.json({ tasks });
   } catch (err) {
@@ -87,9 +78,25 @@ router.post('/submission', authMiddleware, async (req: AuthRequest, res: Respons
     }
 
     // Check task exists and is active
-    const task = await prisma.task.findUnique({ where: { id: task_id } });
+    const task = await prisma.task.findUnique({
+      where: { id: task_id },
+      include: { options: { select: { id: true } } },
+    });
     if (!task || task.status !== 'ACTIVE') {
       res.status(400).json({ error: 'Task not found or not active' });
+      return;
+    }
+
+    // Validate that option_id belongs to this task
+    const validOptionIds = task.options.map(o => o.id);
+    if (!validOptionIds.includes(option_id)) {
+      res.status(400).json({ error: 'option_id does not belong to this task' });
+      return;
+    }
+
+    // Check task isn't full
+    if (task.current_submissions >= task.max_submissions) {
+      res.status(400).json({ error: 'Task has reached maximum submissions' });
       return;
     }
 
@@ -102,7 +109,7 @@ router.post('/submission', authMiddleware, async (req: AuthRequest, res: Respons
       return;
     }
 
-    // Run moderation check on any text content
+    // Run moderation check on any text content (non-blocking)
     let isToxic = false;
     try {
       if (req.body.text) {
@@ -111,7 +118,10 @@ router.post('/submission', authMiddleware, async (req: AuthRequest, res: Respons
       }
     } catch { /* ML service may not be running */ }
 
-    // Create submission + update counts
+    // Create submission + update counts + credit worker atomically
+    const newSubmissionCount = task.current_submissions + 1;
+    const shouldComplete = newSubmissionCount >= task.max_submissions;
+
     const [submission] = await prisma.$transaction([
       prisma.submission.create({
         data: {
@@ -128,19 +138,16 @@ router.post('/submission', authMiddleware, async (req: AuthRequest, res: Respons
       }),
       prisma.task.update({
         where: { id: task_id },
-        data: { current_submissions: { increment: 1 } },
+        data: {
+          current_submissions: { increment: 1 },
+          ...(shouldComplete ? { status: 'COMPLETED' } : {}),
+        },
       }),
       prisma.worker.update({
         where: { id: req.workerId! },
         data: { pending_amount: { increment: task.per_submission } },
       }),
     ]);
-
-    // Check if task is completed
-    const updatedTask = await prisma.task.findUnique({ where: { id: task_id } });
-    if (updatedTask && updatedTask.current_submissions >= updatedTask.max_submissions) {
-      await prisma.task.update({ where: { id: task_id }, data: { status: 'COMPLETED' } });
-    }
 
     res.json({ submission, is_toxic_flag: isToxic });
   } catch (err) {
@@ -176,34 +183,112 @@ router.post('/payout', authMiddleware, async (req: AuthRequest, res: Response) =
       return;
     }
 
+    const payoutAmount = worker.pending_amount;
+
     const payout = await prisma.workerPayout.create({
       data: {
         worker_id: req.workerId!,
-        amount: worker.pending_amount,
+        amount: payoutAmount,
         status: 'PROCESSING',
       },
     });
 
-    // Stub: dispense from escrow
-    const tx = await solanaService.dispenseEscrow('stub-pda', worker.address, 500);
+    try {
+      // Stub: dispense from escrow
+      const tx = await solanaService.dispenseEscrow('stub-pda', worker.address, 500);
 
-    await prisma.$transaction([
-      prisma.workerPayout.update({
+      await prisma.$transaction([
+        prisma.workerPayout.update({
+          where: { id: payout.id },
+          data: { status: 'COMPLETED', signature: tx.signature },
+        }),
+        prisma.worker.update({
+          where: { id: req.workerId! },
+          data: {
+            pending_amount: { decrement: payoutAmount },
+            total_earned: { increment: payoutAmount },
+          },
+        }),
+      ]);
+
+      res.json({ payout: { ...payout, signature: tx.signature, status: 'COMPLETED' } });
+    } catch (dispenseErr) {
+      // Mark payout as failed if dispense fails
+      await prisma.workerPayout.update({
         where: { id: payout.id },
-        data: { status: 'COMPLETED', signature: tx.signature },
-      }),
-      prisma.worker.update({
-        where: { id: req.workerId! },
-        data: {
-          pending_amount: 0,
-          total_earned: { increment: worker.pending_amount },
-        },
-      }),
-    ]);
-
-    res.json({ payout: { ...payout, signature: tx.signature, status: 'COMPLETED' } });
+        data: { status: 'FAILED' },
+      });
+      console.error('Payout dispense error:', dispenseErr);
+      res.status(500).json({ error: 'Payout transaction failed' });
+    }
   } catch (err) {
     console.error('Payout error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PATCH /v1/worker/profile — Update worker skills/username
+router.patch('/profile', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { username, skills } = req.body;
+    const worker = await prisma.worker.update({
+      where: { id: req.workerId! },
+      data: {
+        ...(username !== undefined ? { username } : {}),
+        ...(skills !== undefined ? { skills } : {}),
+      },
+    });
+    res.json({ worker });
+  } catch (err) {
+    console.error('Profile update error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /v1/worker/dispute — Create a dispute for a task
+router.post('/dispute', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { task_id, reason } = req.body;
+    if (!task_id || !reason) {
+      res.status(400).json({ error: 'task_id and reason are required' });
+      return;
+    }
+
+    // Verify the worker has a submission for this task
+    const submission = await prisma.submission.findUnique({
+      where: { worker_id_task_id: { worker_id: req.workerId!, task_id } },
+    });
+    if (!submission) {
+      res.status(400).json({ error: 'You have no submission for this task' });
+      return;
+    }
+
+    // Try AI resolution
+    let aiVerdict = null;
+    let aiConfidence = null;
+    try {
+      const task = await prisma.task.findUnique({ where: { id: task_id } });
+      if (task) {
+        const result = await mlService.resolveDispute(task, reason);
+        aiVerdict = result.verdict;
+        aiConfidence = result.confidence;
+      }
+    } catch { /* ML service may not be running */ }
+
+    const dispute = await prisma.dispute.create({
+      data: {
+        task_id,
+        worker_id: req.workerId!,
+        reason,
+        ai_verdict: aiVerdict,
+        ai_confidence: aiConfidence,
+        status: aiVerdict ? 'AI_RESOLVED' : 'OPEN',
+      },
+    });
+
+    res.json({ dispute });
+  } catch (err) {
+    console.error('Create dispute error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

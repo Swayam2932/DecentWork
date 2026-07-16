@@ -1,13 +1,22 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import prisma from '../db.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { AuthRequest } from '../types.js';
-import { mlService } from '../services/ml.service.js';
 
 const router = Router();
 
+// Admin role check — only users with 'user' role can access admin routes
+// In production, add a dedicated 'admin' role to the JWT
+function adminCheck(req: AuthRequest, res: Response, next: NextFunction): void {
+  if (!req.userId) {
+    res.status(403).json({ error: 'Admin access only. Workers cannot access admin endpoints.' });
+    return;
+  }
+  next();
+}
+
 // GET /v1/admin/disputes — All open disputes with AI verdict
-router.get('/disputes', authMiddleware, async (req: AuthRequest, res: Response) => {
+router.get('/disputes', authMiddleware, adminCheck, async (req: AuthRequest, res: Response) => {
   try {
     const page = parseInt(req.query.page as string) || 1;
     const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
@@ -31,9 +40,9 @@ router.get('/disputes', authMiddleware, async (req: AuthRequest, res: Response) 
 });
 
 // POST /v1/admin/dispute/:id — Override AI dispute verdict
-router.post('/dispute/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
+router.post('/dispute/:id', authMiddleware, adminCheck, async (req: AuthRequest, res: Response) => {
   try {
-    const id = parseInt(req.params.id);
+    const id = parseInt(req.params.id as string);
     const { verdict, reasoning } = req.body;
 
     const dispute = await prisma.dispute.update({
@@ -52,7 +61,7 @@ router.post('/dispute/:id', authMiddleware, async (req: AuthRequest, res: Respon
 });
 
 // GET /v1/admin/moderation — Classifier-flagged submissions queue
-router.get('/moderation', authMiddleware, async (req: AuthRequest, res: Response) => {
+router.get('/moderation', authMiddleware, adminCheck, async (req: AuthRequest, res: Response) => {
   try {
     const flagged = await prisma.submission.findMany({
       where: { is_toxic_flag: true },
@@ -73,7 +82,7 @@ router.get('/moderation', authMiddleware, async (req: AuthRequest, res: Response
 });
 
 // GET /v1/admin/analytics — Platform-wide stats
-router.get('/analytics', authMiddleware, async (req: AuthRequest, res: Response) => {
+router.get('/analytics', authMiddleware, adminCheck, async (req: AuthRequest, res: Response) => {
   try {
     const [totalUsers, totalWorkers, totalTasks, activeTasks, completedTasks, totalSubmissions, totalDisputes, totalPayouts] =
       await Promise.all([
