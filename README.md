@@ -329,52 +329,7 @@ pnpm docker:down    # Stop containers
 
 ---
 
-## API Reference
 
-### Authentication
-All authenticated endpoints require `Authorization: Bearer <JWT>` header.
-
-### User Endpoints (`/v1/user`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/signin` | ❌ | Wallet address → JWT token |
-| POST | `/task` | ✅ | Create a new task with options |
-| GET | `/task` | ✅ | List user's tasks (paginated) |
-| GET | `/task/:taskId` | ✅ | Get single task details |
-| POST | `/task/:taskId/cancel` | ✅ | Cancel an active/pending task |
-| GET | `/presignedUrl` | ✅ | Generate S3 upload URL |
-| POST | `/ai/draft` | ✅ | AI-generate task from brief |
-
-### Worker Endpoints (`/v1/worker`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/signin` | ❌ | Wallet address → JWT token |
-| GET | `/nextTask` | ✅ | Get available tasks (not yet submitted, not full) |
-| POST | `/submission` | ✅ | Submit vote/answer for a task |
-| GET | `/balance` | ✅ | Check pending + total earned |
-| POST | `/payout` | ✅ | Request SOL payout |
-| PATCH | `/profile` | ✅ | Update username and skills |
-| POST | `/dispute` | ✅ | File a dispute for a task |
-| POST | `/ai/propose` | ✅ | Stream AI proposal writing |
-
-### Admin Endpoints (`/v1/admin`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/disputes` | ✅ | List open/AI-resolved disputes |
-| POST | `/dispute/:id` | ✅ | Override dispute verdict |
-| GET | `/moderation` | ✅ | View flagged submissions |
-| GET | `/analytics` | ✅ | Platform-wide statistics |
-
-### AI Feedback (`/v1/ai`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/feedback` | ✅ | Submit feedback on AI output |
-
----
 
 ## ML Service
 
