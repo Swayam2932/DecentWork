@@ -468,9 +468,3 @@ pnpm lint              # Run ESLint
 pnpm format            # Run Prettier
 pnpm clean             # Remove all build artifacts
 ```
-
----
-
-## License
-
-Private — All rights reserved.
