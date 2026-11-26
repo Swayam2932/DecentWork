@@ -1,4 +1,5 @@
 import { Queue, Worker as BullWorker } from 'bullmq';
+import IORedis from 'ioredis';
 import { mlService } from '../services/ml.service.js';
 import prisma from '../db.js';
 
@@ -8,8 +9,7 @@ let moderationQueue: Queue | null = null;
 
 export function setupModerationQueue() {
   try {
-    const IORedis = require('ioredis');
-    const redisConnection = new IORedis(REDIS_URL, {
+    const redisConnection = new IORedis.default(REDIS_URL, {
       maxRetriesPerRequest: null,
       enableOfflineQueue: false,
       retryStrategy: (times: number) => (times > 3 ? null : Math.min(times * 200, 2000)),

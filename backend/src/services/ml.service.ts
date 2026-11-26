@@ -45,7 +45,7 @@ export const mlService = {
         const res = await axios.post(
           'https://api.groq.com/openai/v1/chat/completions',
           {
-            model: 'mixtral-8x7b-32768',
+            model: 'qwen/qwen3.8-27b',
             response_format: { type: 'json_object' },
             messages: [
               {
@@ -109,7 +109,7 @@ export const mlService = {
         const res = await axios.post(
           'https://api.groq.com/openai/v1/chat/completions',
           {
-            model: 'llama3-8b-8192',
+            model: 'openai/gpt-oss-20b',
             response_format: { type: 'json_object' },
             messages: [
               {
@@ -146,7 +146,7 @@ export const mlService = {
         const res = await axios.post(
           'https://api.groq.com/openai/v1/chat/completions',
           {
-            model: 'llama3-8b-8192',
+            model: 'openai/gpt-oss-20b',
             response_format: { type: 'json_object' },
             messages: [
               {

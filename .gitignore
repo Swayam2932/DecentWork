@@ -57,3 +57,5 @@ contracts/target/
 
 # Misc
 *.tsbuildinfo
+
+plan.md
